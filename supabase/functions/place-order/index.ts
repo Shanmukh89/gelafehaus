@@ -42,7 +42,18 @@ serve(async (req) => {
       '127.0.0.1';
 
     const body = await req.json();
-    const { tableNumber, customerName, customerPhone, items, idempotencyKey, turnstileToken } = body;
+    const {
+      tableNumber,
+      customerName,
+      customerPhone,
+      items,
+      idempotencyKey,
+      turnstileToken,
+      source = 'qr',
+      whatsappConsent = false,
+    } = body;
+
+    const orderSource = source === 'website' ? 'website' : 'qr';
 
     // ─── 1. Rate Limiting Checks ───
     if (checkRateLimit(clientIp, IP_LIMIT, IP_WINDOW_MS, ipHistory)) {
@@ -54,14 +65,16 @@ serve(async (req) => {
       );
     }
 
-    const tableKey = `table_${String(tableNumber || '').trim()}`;
-    if (checkRateLimit(tableKey, TABLE_LIMIT, TABLE_WINDOW_MS, tableHistory)) {
-      return new Response(
-        JSON.stringify({
-          error: 'RATE_LIMIT_EXCEEDED: Maximum 2 orders per table per minute reached. Please wait a moment.',
-        }),
-        { status: 429, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
+    if (orderSource === 'qr') {
+      const tableKey = `table_${String(tableNumber || '').trim()}`;
+      if (checkRateLimit(tableKey, TABLE_LIMIT, TABLE_WINDOW_MS, tableHistory)) {
+        return new Response(
+          JSON.stringify({
+            error: 'RATE_LIMIT_EXCEEDED: Maximum 2 orders per table per minute reached. Please wait a moment.',
+          }),
+          { status: 429, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
     }
 
     // ─── 2. Cloudflare Turnstile Verification ───
@@ -125,11 +138,13 @@ serve(async (req) => {
     }));
 
     const { data, error } = await supabaseAdmin.rpc('place_order', {
-      p_table: tableNumber,
+      p_table: orderSource === 'website' ? null : tableNumber,
       p_customer_name: customerName,
       p_items: formattedItems,
       p_idempotency_key: idempotencyKey,
       p_customer_phone: customerPhone || null,
+      p_source: orderSource,
+      p_whatsapp_consent: Boolean(whatsappConsent),
     });
 
     if (error) {

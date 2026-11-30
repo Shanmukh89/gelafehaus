@@ -13,6 +13,9 @@ import type {
   PaymentStatus,
   PaymentHistoryEntry,
   PlaceOrderPayload,
+  OrderSource,
+  OrderNotification,
+  AppSettings,
   DayStats,
   MenuCategory,
   OptionGroup,
@@ -842,7 +845,8 @@ export async function placeOrder(
     throw new Error('Order service is not configured. Missing production Supabase environment variables.');
   }
 
-  if (!payload.tableNumber || !payload.tableNumber.trim()) {
+  const orderSource: OrderSource = payload.source === 'website' ? 'website' : 'qr';
+  if (orderSource === 'qr' && (!payload.tableNumber || !payload.tableNumber.trim())) {
     throw new Error('INVALID_TABLE: Table number is missing. Please scan your table QR code.');
   }
 
@@ -853,16 +857,19 @@ export async function placeOrder(
 
   const idempotencyKey = useCartStore.getState().getIdempotencyKey();
 
-  try {
+  if (isSupabaseConfigured || !ALLOW_DEV_FALLBACK) {
+    try {
     const rpcTimeoutMs = isSupabaseConfigured ? 10000 : 1200;
     const timeoutPromise = new Promise<never>((_, reject) =>
       setTimeout(() => reject(new Error('timeout')), rpcTimeoutMs)
     );
     const invokePromise = supabase.functions.invoke('place-order', {
       body: {
-        tableNumber: payload.tableNumber,
+        tableNumber: orderSource === 'website' ? '' : payload.tableNumber,
         customerName: payload.customerName,
         customerPhone: normalizedPhone,
+        source: orderSource,
+        whatsappConsent: Boolean(payload.whatsappConsent),
         items: payload.items,
         idempotencyKey,
         turnstileToken: payload.turnstileToken || null,
@@ -954,7 +961,9 @@ export async function placeOrder(
         orderNumber: data.order_number,
         customerName: payload.customerName,
         customerPhone: normalizedPhone,
-        tableNumber: payload.tableNumber,
+        tableNumber: orderSource === 'website' ? '' : payload.tableNumber,
+        source: orderSource,
+        whatsappConsent: Boolean(payload.whatsappConsent),
         items: payload.items.map(i => ({
           menuItemId: i.menuItemId,
           name: 'Item',
@@ -980,6 +989,7 @@ export async function placeOrder(
       throw err;
     }
     console.warn('DEV ONLY: Supabase Edge Function place-order unreachable, using dev-sync fallback:', err);
+  }
   }
 
   // DEV-ONLY fallback simulation (never reachable in production builds)
@@ -1060,7 +1070,9 @@ export async function placeOrder(
     orderNumber: maxToday + 1,
     customerName: payload.customerName,
     customerPhone: normalizedPhone,
-    tableNumber: payload.tableNumber,
+    tableNumber: orderSource === 'website' ? '' : payload.tableNumber,
+    source: orderSource,
+    whatsappConsent: Boolean(payload.whatsappConsent),
     items: orderItems,
     total: calculatedTotal,
     status: 'received',
@@ -1157,12 +1169,29 @@ export async function getOrder(orderId: string): Promise<Order | null> {
 }
 
 function mapSupabaseOrderRow(o: any): Order {
+  const notifs = Array.isArray(o.notifications) ? o.notifications : [];
+  const readyNotif = notifs.find((n: any) => n.type === 'order_ready') || notifs[0] || null;
   return {
     id: o.id,
     orderNumber: o.order_number,
     customerName: o.customer_name,
     customerPhone: o.customer_phone || undefined,
     tableNumber: o.tables?.number || '',
+    source: (o.source as OrderSource) || 'qr',
+    whatsappConsent: Boolean(o.whatsapp_consent),
+    notification: readyNotif
+      ? {
+          id: readyNotif.id,
+          orderId: readyNotif.order_id,
+          type: readyNotif.type,
+          channel: readyNotif.channel,
+          status: readyNotif.status,
+          providerMessageId: readyNotif.provider_message_id,
+          error: readyNotif.error,
+          createdAt: readyNotif.created_at,
+          updatedAt: readyNotif.updated_at,
+        }
+      : null,
     status: o.status as OrderStatus,
     paymentStatus: (o.payment_status as PaymentStatus) || 'unpaid',
     paidAt: o.paid_at || undefined,
@@ -1201,6 +1230,8 @@ const ADMIN_ORDER_SELECT = `
   order_date,
   customer_name,
   customer_phone,
+  source,
+  whatsapp_consent,
   status,
   payment_status,
   paid_at,
@@ -1211,6 +1242,17 @@ const ADMIN_ORDER_SELECT = `
   created_at,
   updated_at,
   tables ( number ),
+  notifications (
+    id,
+    order_id,
+    type,
+    channel,
+    status,
+    provider_message_id,
+    error,
+    created_at,
+    updated_at
+  ),
   order_items (
     id,
     menu_item_id,
@@ -1358,6 +1400,45 @@ export async function updateOrderStatus(
     if (rejectionReason) order.rejectionReason = rejectionReason;
     saveStoredFallbackOrders(fallbackOrders);
     await syncOrderToDevServer(order);
+
+    // Dev-sync notification trigger for consented website orders moving to ready (once per order)
+    if (
+      status === 'ready' &&
+      order.source === 'website' &&
+      order.whatsappConsent &&
+      !order.notification &&
+      typeof window !== 'undefined' &&
+      import.meta.env.DEV
+    ) {
+      try {
+        const settings = await getAppSettings();
+        const res = await fetch('/_dev_sync/notify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            orderId: order.id,
+            orderNumber: order.orderNumber,
+            customerName: order.customerName,
+            customerPhone: order.customerPhone,
+            templateVariables: {
+              '1': order.customerName,
+              '2': String(order.orderNumber),
+              '3': `${settings.restaurantAddress} (${settings.restaurantMapsLink})`,
+            },
+          }),
+        });
+        if (res.ok) {
+          const json = await res.json();
+          if (json?.notification) {
+            order.notification = json.notification as OrderNotification;
+            saveStoredFallbackOrders(fallbackOrders);
+          }
+        }
+      } catch {
+        // Provider failures never block status change
+      }
+    }
+
     return { ...order };
   }
 
@@ -1476,25 +1557,162 @@ export async function undoOrderPaid(orderId: string): Promise<Order> {
   return { ...fallbackOrders[idx] };
 }
 
-/**
- * getDayStats: Backed by confirmed payments in Asia/Kolkata via get_day_stats RPC.
- */
-export async function getDayStats(): Promise<DayStats> {
+const DEFAULT_APP_SETTINGS: AppSettings = {
+  onlinePaymentRequired: true,
+  restaurantAddress: 'Gelafehaus, 100 Feet Road, Indiranagar, Bengaluru 560038',
+  restaurantMapsLink: 'https://maps.google.com/?q=Gelafehaus+Indiranagar+Bengaluru',
+};
+
+export async function getAppSettings(): Promise<AppSettings> {
   try {
-    const { data, error } = await supabase.rpc('get_day_stats');
-    if (error) {
-      throw new Error(error.message || 'Failed to load day stats');
+    const timeoutMs = isSupabaseConfigured ? 5000 : 800;
+    const timeoutPromise = new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error('timeout')), timeoutMs)
+    );
+    const fetchPromise = supabase
+      .from('app_settings')
+      .select('key, value')
+      .in('key', ['online_payment_required', 'restaurant_address', 'restaurant_maps_link']);
+    const { data, error } = await Promise.race([fetchPromise, timeoutPromise]);
+    if (!error && data && data.length > 0) {
+      const map = new Map(data.map((r: any) => [r.key, r.value]));
+      return {
+        onlinePaymentRequired:
+          typeof map.get('online_payment_required') === 'boolean'
+            ? (map.get('online_payment_required') as boolean)
+            : DEFAULT_APP_SETTINGS.onlinePaymentRequired,
+        restaurantAddress:
+          typeof map.get('restaurant_address') === 'string'
+            ? (map.get('restaurant_address') as string)
+            : DEFAULT_APP_SETTINGS.restaurantAddress,
+        restaurantMapsLink:
+          typeof map.get('restaurant_maps_link') === 'string'
+            ? (map.get('restaurant_maps_link') as string)
+            : DEFAULT_APP_SETTINGS.restaurantMapsLink,
+      };
     }
-    if (data) {
-      return data as DayStats;
+  } catch {
+    // fallback below
+  }
+
+  if (typeof window !== 'undefined' && import.meta.env.DEV) {
+    try {
+      const res = await fetch('/_dev_sync/settings');
+      if (res.ok) return (await res.json()) as AppSettings;
+    } catch {
+      // ignore
     }
-  } catch (err: unknown) {
+  }
+  return { ...DEFAULT_APP_SETTINGS };
+}
+
+export async function updateAppSettings(patch: Partial<AppSettings>): Promise<AppSettings> {
+  const current = await getAppSettings();
+  const next: AppSettings = { ...current, ...patch };
+
+  try {
+    const rows = [
+      { key: 'online_payment_required', value: next.onlinePaymentRequired },
+      { key: 'restaurant_address', value: next.restaurantAddress },
+      { key: 'restaurant_maps_link', value: next.restaurantMapsLink },
+    ];
+    const { error } = await supabase.from('app_settings').upsert(rows, { onConflict: 'key' });
+    if (error && !ALLOW_DEV_FALLBACK) {
+      throw new Error(error.message || 'Failed to update settings');
+    }
+  } catch (err) {
     if (!ALLOW_DEV_FALLBACK || !isNetworkOrUnreachableError(err)) {
       throw err;
     }
   }
 
-  const orders = await getOrders();
+  if (typeof window !== 'undefined' && import.meta.env.DEV) {
+    try {
+      const res = await fetch('/_dev_sync/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(next),
+      });
+      if (res.ok) return (await res.json()) as AppSettings;
+    } catch {
+      // ignore
+    }
+  }
+  return next;
+}
+
+export async function resendOrderReadyNotification(orderId: string): Promise<OrderNotification | null> {
+  try {
+    const { data, error } = await supabase.functions.invoke('notify-order-ready', {
+      body: { order_id: orderId, resend: true },
+    });
+    if (!error && data?.notification) {
+      return data.notification as OrderNotification;
+    }
+    if (error && !ALLOW_DEV_FALLBACK) {
+      throw new Error(error.message || 'Failed to resend WhatsApp notification');
+    }
+  } catch (err) {
+    if (!ALLOW_DEV_FALLBACK || !isNetworkOrUnreachableError(err)) {
+      throw err;
+    }
+  }
+
+  if (typeof window !== 'undefined' && import.meta.env.DEV) {
+    const settings = await getAppSettings();
+    const serverOrders = await fetchOrdersFromDevServer();
+    const order = serverOrders?.find(o => o.id === orderId);
+    const res = await fetch('/_dev_sync/notify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        orderId,
+        resend: true,
+        orderNumber: order?.orderNumber,
+        customerName: order?.customerName,
+        customerPhone: order?.customerPhone,
+        templateVariables: order
+          ? {
+              '1': order.customerName,
+              '2': String(order.orderNumber),
+              '3': `${settings.restaurantAddress} (${settings.restaurantMapsLink})`,
+            }
+          : undefined,
+      }),
+    });
+    if (res.ok) {
+      const json = await res.json();
+      return (json?.notification as OrderNotification) || null;
+    }
+  }
+  return null;
+}
+
+/**
+ * getDayStats: Backed by confirmed payments in Asia/Kolkata via get_day_stats RPC.
+ */
+export async function getDayStats(sourceFilter: 'all' | OrderSource = 'all'): Promise<DayStats> {
+  if (sourceFilter === 'all') {
+    try {
+      const { data, error } = await supabase.rpc('get_day_stats');
+      if (error) {
+        throw new Error(error.message || 'Failed to load day stats');
+      }
+      if (data) {
+        return data as DayStats;
+      }
+    } catch (err: unknown) {
+      if (!ALLOW_DEV_FALLBACK || !isNetworkOrUnreachableError(err)) {
+        throw err;
+      }
+    }
+  }
+
+  const allOrders = await getOrders();
+  const orders =
+    sourceFilter === 'all'
+      ? allOrders
+      : allOrders.filter(o => (o.source || 'qr') === sourceFilter);
   const paidOrders = orders.filter(o => o.paymentStatus === 'paid');
   const unpaidCompleted = orders.filter(
     o => o.status === 'completed' && o.paymentStatus !== 'paid'
@@ -1530,12 +1748,63 @@ export async function getDayStats(): Promise<DayStats> {
 /**
  * getInsights: Admin-only aggregates from confirmed payments in Asia/Kolkata.
  */
-export async function getInsights(range: InsightsRange): Promise<InsightsData> {
-  const { data, error } = await supabase.rpc('get_insights', { p_range: range });
+export async function getInsights(
+  range: InsightsRange,
+  sourceFilter: 'all' | OrderSource = 'all'
+): Promise<InsightsData> {
+  const [{ data, error }, allOrders] = await Promise.all([
+    supabase.rpc('get_insights', { p_range: range }),
+    getOrders().catch(() => [] as Order[]),
+  ]);
+
   if (error) {
     throw new Error(error.message || 'Failed to load insights');
   }
-  return data as InsightsData;
+
+  const paidOrders = allOrders.filter(o => o.paymentStatus === 'paid');
+  const qrPaid = paidOrders.filter(o => (o.source || 'qr') === 'qr');
+  const webPaid = paidOrders.filter(o => o.source === 'website');
+  const sourceSplit = {
+    qr: {
+      revenue: qrPaid.reduce((s, o) => s + o.total, 0),
+      orders: qrPaid.length,
+    },
+    website: {
+      revenue: webPaid.reduce((s, o) => s + o.total, 0),
+      orders: webPaid.length,
+    },
+  };
+
+  if (sourceFilter === 'all') {
+    return { ...(data as InsightsData), sourceSplit };
+  }
+
+  const filteredPaid = sourceFilter === 'qr' ? qrPaid : webPaid;
+  const cash = filteredPaid.filter(o => o.paymentMethod === 'cash');
+  const upi = filteredPaid.filter(o => o.paymentMethod === 'upi');
+  const card = filteredPaid.filter(o => o.paymentMethod === 'card');
+  const totalRev = filteredPaid.reduce((s, o) => s + o.total, 0);
+  const totalCount = filteredPaid.length;
+
+  return {
+    ...(data as InsightsData),
+    kpis: {
+      revenue: totalRev,
+      prevRevenue: 0,
+      orders: totalCount,
+      prevOrders: 0,
+      uniqueCustomers: new Set(filteredPaid.map(o => o.customerPhone || o.customerName)).size,
+      prevUniqueCustomers: 0,
+      avgOrderValue: totalCount > 0 ? Math.round(totalRev / totalCount) : 0,
+      prevAvgOrderValue: 0,
+    },
+    methods: {
+      cash: { revenue: cash.reduce((s, o) => s + o.total, 0), orders: cash.length },
+      upi: { revenue: upi.reduce((s, o) => s + o.total, 0), orders: upi.length },
+      card: { revenue: card.reduce((s, o) => s + o.total, 0), orders: card.length },
+    },
+    sourceSplit,
+  };
 }
 
 /**

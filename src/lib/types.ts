@@ -92,6 +92,27 @@ export interface SelectedOption {
 
 export type OrderStatus = 'received' | 'preparing' | 'ready' | 'completed' | 'rejected';
 
+export type OrderSource = 'qr' | 'website';
+export type NotificationStatus = 'pending' | 'sent' | 'failed';
+
+export interface OrderNotification {
+  id: string;
+  orderId: string;
+  type: string;
+  channel: 'whatsapp';
+  status: NotificationStatus;
+  providerMessageId?: string | null;
+  error?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AppSettings {
+  onlinePaymentRequired: boolean;
+  restaurantAddress: string;
+  restaurantMapsLink: string;
+}
+
 export type PaymentStatus = 'unpaid' | 'paid';
 export type PaymentMethod = 'cash' | 'upi' | 'card';
 
@@ -108,6 +129,9 @@ export interface Order {
   customerName: string;
   customerPhone?: string;
   tableNumber: string;
+  source?: OrderSource;
+  whatsappConsent?: boolean;
+  notification?: OrderNotification | null;
   items: OrderLineItem[];
   total: number; // paise
   status: OrderStatus;
@@ -134,6 +158,8 @@ export interface PlaceOrderPayload {
   customerName: string;
   customerPhone: string;
   tableNumber: string;
+  source?: OrderSource;
+  whatsappConsent?: boolean;
   items: {
     menuItemId: string;
     quantity: number;
@@ -210,5 +236,9 @@ export interface InsightsData {
   customerSplit: {
     newCustomers: number;
     returningCustomers: number;
+  };
+  sourceSplit?: {
+    qr: { revenue: number; orders: number };
+    website: { revenue: number; orders: number };
   };
 }

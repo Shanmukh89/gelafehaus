@@ -6,6 +6,7 @@ import { useCartStore } from '../../lib/cart-store';
 import { formatPrice, padTableNumber } from '../../lib/utils';
 import type { MenuItem, MenuCategory } from '../../lib/types';
 import { CATEGORIES, CATEGORY_LABELS, getOfferStatus } from '../../lib/types';
+import { CAFE_CONFIG } from '../../config/cafe';
 import Badge from '../../components/ui/Badge';
 import Chip from '../../components/ui/Chip';
 import Button from '../../components/ui/Button';
@@ -24,6 +25,8 @@ export default function MenuPage() {
   const navigate = useNavigate();
   const tableParam = searchParams.get('table');
   const confirmedTable = useCartStore(s => s.tableNumber);
+  const orderSource = useCartStore(s => s.orderSource);
+  const startWebsiteOrder = useCartStore(s => s.startWebsiteOrder);
   const addItem = useCartStore(s => s.addItem);
   const cartItems = useCartStore(s => s.items);
   const cartItemCount = cartItems.reduce((sum, i) => sum + i.quantity, 0);
@@ -75,23 +78,22 @@ export default function MenuPage() {
 
   // Guards:
   // 1. Legacy URL /menu?table=07 -> redirect to /?table=07 so everyone sees the Welcome page.
-  // 2. /menu with no confirmed table in the store -> redirect to /
+  // 2. /menu with no confirmed table -> treat as website online order.
   useEffect(() => {
     if (tableParam) {
       navigate(`/?table=${tableParam}`, { replace: true });
       return;
     }
-    if (!confirmedTable) {
-      navigate('/', { replace: true });
-      return;
+    if (!confirmedTable && orderSource !== 'website') {
+      startWebsiteOrder();
     }
-  }, [tableParam, confirmedTable, navigate]);
+  }, [tableParam, confirmedTable, orderSource, startWebsiteOrder, navigate]);
 
   const initialMenuLoadRef = useRef(true);
 
   // Fetch menu
   const fetchMenu = useCallback(async () => {
-    if (!confirmedTable) return;
+    if (!confirmedTable && orderSource !== 'website') return;
     if (!initialMenuLoadRef.current) setLoading(true);
     setError(null);
     try {
@@ -104,10 +106,10 @@ export default function MenuPage() {
       setLoading(false);
       initialMenuLoadRef.current = false;
     }
-  }, [confirmedTable]);
+  }, [confirmedTable, orderSource]);
 
   useEffect(() => {
-    if (!confirmedTable) return;
+    if (!confirmedTable && orderSource !== 'website') return;
     let ignore = false;
     getMenu()
       .then(data => {
@@ -127,7 +129,7 @@ export default function MenuPage() {
     return () => {
       ignore = true;
     };
-  }, [confirmedTable]);
+  }, [confirmedTable, orderSource]);
 
   // Listen for offer expiration notifications from cart revalidation
   useEffect(() => {
@@ -200,7 +202,7 @@ export default function MenuPage() {
 
   // Quick add for items without options, or open customizer for items with options
   function handleAddItem(item: MenuItem, triggerEl?: HTMLElement) {
-    if (!confirmedTable) return;
+    if (!confirmedTable && orderSource !== 'website') return;
     const hasOptions = Boolean(
       item.optionGroups &&
       item.optionGroups.length > 0 &&
@@ -228,7 +230,7 @@ export default function MenuPage() {
   }
 
   // Guard return: if bouncing to / or /?table=NN, render nothing to avoid flash
-  if (tableParam || !confirmedTable) {
+  if (tableParam || (!confirmedTable && orderSource !== 'website')) {
     return null;
   }
 
@@ -239,10 +241,10 @@ export default function MenuPage() {
       {/* ─── Sticky Header ─── */}
       <header className="sticky top-0 z-30 bg-background/95 backdrop-blur-sm border-b border-border">
         <div className="flex items-center justify-between px-4 h-14">
-          <h1 className="font-heading font-bold text-xl text-ink">Gelafehaus</h1>
+          <h1 className="font-heading font-bold text-xl text-ink">{CAFE_CONFIG.name}</h1>
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center px-3 h-8 text-xs font-semibold bg-surface border border-border rounded-[var(--radius-chip)] text-muted tabular-nums">
-              Table {padTableNumber(confirmedTable)}
+              {confirmedTable ? `Table ${padTableNumber(confirmedTable)}` : 'Online order'}
             </span>
             <button
               type="button"

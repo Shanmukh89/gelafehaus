@@ -128,11 +128,20 @@ export default function ConfirmationPage() {
 
           <h1 className="text-2xl font-heading font-bold text-ink">Order #{order.orderNumber}</h1>
           <p className="text-sm text-muted mt-1">
-            Table {order.tableNumber} &middot; {order.customerName}
+            {order.source === 'website' || !order.tableNumber
+              ? `Online order · ${order.customerName}`
+              : `Table ${order.tableNumber} · ${order.customerName}`}
           </p>
           <div className="mt-2">
-            <Badge variant="primary">Pay at counter</Badge>
+            <Badge variant="primary">
+              {order.source === 'website' ? 'Online · UPI' : 'Pay at counter'}
+            </Badge>
           </div>
+          {order.source === 'website' && (
+            <p className="text-xs text-muted mt-2 max-w-xs mx-auto">
+              Once ready, book a Rapido driver to collect your order.
+            </p>
+          )}
         </div>
 
         {/* Rejection alert */}
@@ -235,7 +244,9 @@ export default function ConfirmationPage() {
           </ul>
 
           <div className="pt-3 border-t border-border mt-2 flex justify-between items-baseline">
-            <span className="text-sm font-heading font-bold text-ink">Total to Pay at Counter</span>
+            <span className="text-sm font-heading font-bold text-ink">
+              {order.source === 'website' ? 'Order Total' : 'Total to Pay at Counter'}
+            </span>
             <span className="text-lg font-heading font-bold text-ink tabular-nums">
               {formatPrice(order.total)}
             </span>

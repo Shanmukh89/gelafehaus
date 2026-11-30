@@ -8,6 +8,11 @@ function devSyncPlugin(): Plugin {
   const sharedOrders: any[] = [];
   const dailyCounters = new Map<string, number>();
   const sseClients = new Set<any>();
+  const devSettings = {
+    onlinePaymentRequired: true,
+    restaurantAddress: 'Gelafehaus, 100 Feet Road, Indiranagar, Bengaluru 560038',
+    restaurantMapsLink: 'https://maps.google.com/?q=Gelafehaus+Indiranagar+Bengaluru',
+  };
 
   function broadcastEvent(payload: any) {
     const msg = `data: ${JSON.stringify(payload)}\n\n`;
@@ -41,6 +46,76 @@ function devSyncPlugin(): Plugin {
         }
 
         res.setHeader('Content-Type', 'application/json');
+
+        if (req.url === '/_dev_sync/settings' && req.method === 'GET') {
+          return res.end(JSON.stringify(devSettings));
+        }
+
+        if (req.url === '/_dev_sync/settings' && req.method === 'POST') {
+          let body = '';
+          req.on('data', chunk => {
+            body += chunk;
+          });
+          req.on('end', () => {
+            try {
+              const incoming = JSON.parse(body);
+              if (typeof incoming.onlinePaymentRequired === 'boolean') {
+                devSettings.onlinePaymentRequired = incoming.onlinePaymentRequired;
+              }
+              if (typeof incoming.restaurantAddress === 'string') {
+                devSettings.restaurantAddress = incoming.restaurantAddress;
+              }
+              if (typeof incoming.restaurantMapsLink === 'string') {
+                devSettings.restaurantMapsLink = incoming.restaurantMapsLink;
+              }
+              return res.end(JSON.stringify(devSettings));
+            } catch {
+              res.statusCode = 400;
+              return res.end(JSON.stringify({ error: 'Invalid JSON' }));
+            }
+          });
+          return;
+        }
+
+        if (req.url === '/_dev_sync/notify' && req.method === 'POST') {
+          let body = '';
+          req.on('data', chunk => {
+            body += chunk;
+          });
+          req.on('end', () => {
+            try {
+              const incoming = JSON.parse(body);
+              const idx = sharedOrders.findIndex(o => o.id === incoming.orderId);
+              const now = new Date().toISOString();
+              const notif = {
+                id: incoming.notificationId || `notif-${incoming.orderId}`,
+                orderId: incoming.orderId,
+                type: 'order_ready',
+                channel: 'whatsapp',
+                status: incoming.status || 'sent',
+                providerMessageId: incoming.providerMessageId || `wamid.dev.${Date.now()}`,
+                error: incoming.error || null,
+                createdAt: now,
+                updatedAt: now,
+              };
+              if (idx !== -1) {
+                sharedOrders[idx] = {
+                  ...sharedOrders[idx],
+                  notification: notif,
+                };
+                broadcastEvent({
+                  type: 'order_updated',
+                  orderId: sharedOrders[idx].id,
+                });
+              }
+              return res.end(JSON.stringify({ ok: true, notification: notif }));
+            } catch {
+              res.statusCode = 400;
+              return res.end(JSON.stringify({ error: 'Invalid JSON' }));
+            }
+          });
+          return;
+        }
 
         if (req.url === '/_dev_sync/orders' && req.method === 'GET') {
           return res.end(JSON.stringify(sharedOrders));

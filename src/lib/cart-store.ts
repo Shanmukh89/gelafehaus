@@ -1,15 +1,17 @@
 import { create } from 'zustand';
-import type { CartItem, MenuItem, SelectedOption } from './types';
+import type { CartItem, MenuItem, OrderSource, SelectedOption } from './types';
 import { getOfferStatus } from './types';
 import { cartTotal } from './utils';
 
 export interface CartState {
   tableNumber: string;
+  orderSource: OrderSource;
   items: CartItem[];
   idempotencyKey: string | null;
 
-  // Table
+  // Table & Source
   setTable: (table: string) => void;
+  startWebsiteOrder: () => void;
 
   // Actions
   addItem: (item: Omit<CartItem, 'cartItemId'>) => void;
@@ -30,6 +32,7 @@ export interface CartState {
 }
 
 const SESSION_TABLE_KEY = 'gelafehaus-table';
+const SESSION_SOURCE_KEY = 'gelafehaus-order-source';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -52,24 +55,25 @@ function generateUUID(): string {
   });
 }
 
-function storageKey(table: string) {
+function storageKey(table: string, source: OrderSource = 'qr') {
+  if (source === 'website') return 'gelafehaus-cart-website';
   return `gelafehaus-cart-${table || 'default'}`;
 }
 
-function loadCart(table: string): CartItem[] {
+function loadCart(table: string, source: OrderSource = 'qr'): CartItem[] {
   if (typeof window === 'undefined') return [];
   try {
-    const raw = localStorage.getItem(storageKey(table));
+    const raw = localStorage.getItem(storageKey(table, source));
     return raw ? JSON.parse(raw) : [];
   } catch {
     return [];
   }
 }
 
-function saveCart(table: string, items: CartItem[]) {
+function saveCart(table: string, items: CartItem[], source: OrderSource = 'qr') {
   if (typeof window === 'undefined') return;
   try {
-    localStorage.setItem(storageKey(table), JSON.stringify(items));
+    localStorage.setItem(storageKey(table, source), JSON.stringify(items));
   } catch {
     // Quota exceeded or private browsing: fail silently
   }
@@ -84,6 +88,16 @@ function getStoredTable(): string {
   }
 }
 
+function getStoredSource(initialTable: string): OrderSource {
+  if (initialTable) return 'qr';
+  if (typeof window === 'undefined') return 'qr';
+  try {
+    return sessionStorage.getItem(SESSION_SOURCE_KEY) === 'website' ? 'website' : 'qr';
+  } catch {
+    return 'qr';
+  }
+}
+
 function optionsMatch(a: SelectedOption[], b: SelectedOption[]): boolean {
   if (a.length !== b.length) return false;
   const aIds = a.map(o => o.optionId).sort();
@@ -94,6 +108,7 @@ function optionsMatch(a: SelectedOption[], b: SelectedOption[]): boolean {
 // ─── One Zustand Store Instance ───
 export const useCartStore = create<CartState>((set, get) => {
   const initialTable = getStoredTable();
+  const initialSource = getStoredSource(initialTable);
 
   const updateQtyHandler = (cartItemId: string, quantity: number) => {
     set(state => {
@@ -103,7 +118,7 @@ export const useCartStore = create<CartState>((set, get) => {
           : state.items.map(ci =>
               ci.cartItemId === cartItemId ? { ...ci, quantity } : ci
             );
-      saveCart(state.tableNumber, newItems);
+      saveCart(state.tableNumber, newItems, state.orderSource);
       return { items: newItems };
     });
   };
@@ -112,7 +127,7 @@ export const useCartStore = create<CartState>((set, get) => {
     set(state => {
       if (typeof window !== 'undefined') {
         try {
-          localStorage.removeItem(storageKey(state.tableNumber));
+          localStorage.removeItem(storageKey(state.tableNumber, state.orderSource));
         } catch {
           // Silent
         }
@@ -123,7 +138,8 @@ export const useCartStore = create<CartState>((set, get) => {
 
   return {
     tableNumber: initialTable,
-    items: initialTable ? loadCart(initialTable) : [],
+    orderSource: initialSource,
+    items: initialTable || initialSource === 'website' ? loadCart(initialTable, initialSource) : [],
     idempotencyKey: null,
 
     setTable: (table: string) => {
@@ -131,6 +147,7 @@ export const useCartStore = create<CartState>((set, get) => {
         if (typeof window !== 'undefined') {
           if (table) {
             sessionStorage.setItem(SESSION_TABLE_KEY, table);
+            sessionStorage.setItem(SESSION_SOURCE_KEY, 'qr');
           } else {
             sessionStorage.removeItem(SESSION_TABLE_KEY);
           }
@@ -138,8 +155,22 @@ export const useCartStore = create<CartState>((set, get) => {
       } catch {
         // Silent
       }
-      const items = loadCart(table);
-      set({ tableNumber: table, items });
+      const source: OrderSource = table ? 'qr' : get().orderSource;
+      const items = loadCart(table, source);
+      set({ tableNumber: table, orderSource: source, items });
+    },
+
+    startWebsiteOrder: () => {
+      try {
+        if (typeof window !== 'undefined') {
+          sessionStorage.removeItem(SESSION_TABLE_KEY);
+          sessionStorage.setItem(SESSION_SOURCE_KEY, 'website');
+        }
+      } catch {
+        // Silent
+      }
+      const items = loadCart('', 'website');
+      set({ tableNumber: '', orderSource: 'website', items });
     },
 
     addItem: item => {
@@ -163,7 +194,7 @@ export const useCartStore = create<CartState>((set, get) => {
           newItems = [...state.items, { ...item, cartItemId }];
         }
 
-        saveCart(state.tableNumber, newItems);
+        saveCart(state.tableNumber, newItems, state.orderSource);
         return { items: newItems };
       });
     },
@@ -174,7 +205,7 @@ export const useCartStore = create<CartState>((set, get) => {
     removeItem: (cartItemId: string) => {
       set(state => {
         const newItems = state.items.filter(ci => ci.cartItemId !== cartItemId);
-        saveCart(state.tableNumber, newItems);
+        saveCart(state.tableNumber, newItems, state.orderSource);
         return { items: newItems };
       });
     },
@@ -261,7 +292,7 @@ export const useCartStore = create<CartState>((set, get) => {
       }
 
       set({ items: validItems });
-      saveCart(get().tableNumber, validItems);
+      saveCart(get().tableNumber, validItems, get().orderSource);
 
       if (expiredOffers.length > 0 && typeof window !== 'undefined') {
         expiredOffers.forEach(eo => {

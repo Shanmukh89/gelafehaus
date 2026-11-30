@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
-import { ClipboardList, UtensilsCrossed, BarChart3, TrendingUp, Volume2, VolumeX, LogOut, ExternalLink, Tag } from 'lucide-react';
+import { ClipboardList, UtensilsCrossed, BarChart3, TrendingUp, Volume2, VolumeX, LogOut, ExternalLink, Tag, Settings } from 'lucide-react';
 import { soundAlert } from '../../lib/sound';
 import { setAuthenticated } from '../../lib/auth';
+import { CAFE_CONFIG } from '../../config/cafe';
 import OfflineBanner from '../ui/OfflineBanner';
 
 export default function AdminLayout() {
@@ -27,6 +28,7 @@ export default function AdminLayout() {
     { to: '/admin/offers', label: 'Offers', icon: Tag },
     { to: '/admin/today', label: 'Today', icon: BarChart3 },
     { to: '/admin/insights', label: 'Insights', icon: TrendingUp },
+    { to: '/admin/settings', label: 'Settings', icon: Settings },
   ];
 
   return (
@@ -39,14 +41,14 @@ export default function AdminLayout() {
         <div className="flex items-center justify-between px-5 h-16 border-b border-sidebar-hover">
           <div className="flex items-center gap-2.5">
             <div className="h-8 w-8 rounded-[8px] bg-primary flex items-center justify-center font-heading font-black text-white text-lg">
-              G
+              {CAFE_CONFIG.shortMark}
             </div>
             <div>
               <span className="font-heading font-bold text-base text-white tracking-tight block leading-tight">
-                Gelafehaus
+                {CAFE_CONFIG.name}
               </span>
               <span className="text-[10px] text-white/50 tracking-wider uppercase font-semibold block">
-                Kitchen & Admin
+                {CAFE_CONFIG.adminSubtitle}
               </span>
             </div>
           </div>

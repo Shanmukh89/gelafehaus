@@ -1,8 +1,8 @@
-import { useState, useId } from 'react';
+import { useState, useId, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useCartStore } from '../../lib/cart-store';
 import { formatPrice, cartItemTotal } from '../../lib/utils';
-import { placeOrder } from '../../lib/api';
+import { placeOrder, getAppSettings } from '../../lib/api';
 import Button from '../../components/ui/Button';
 import Input from '../../components/ui/Input';
 import OfflineBanner from '../../components/ui/OfflineBanner';
@@ -56,14 +56,28 @@ export default function CheckoutPage() {
   const total = useCartStore(s => s.total());
   const clearCart = useCartStore(s => s.clearCart);
   const storeTable = useCartStore(s => s.tableNumber);
+  const orderSource = useCartStore(s => s.orderSource);
 
   const effectiveTable = storeTable || tableParam || '';
+  const isWebsite = orderSource === 'website' || !effectiveTable;
 
   const [name, setName] = useState('');
   const [nameError, setNameError] = useState('');
   const [phone, setPhone] = useState('');
   const [phoneError, setPhoneError] = useState('');
+  const [whatsappConsent, setWhatsappConsent] = useState(false);
+  const [consentError, setConsentError] = useState('');
+  const [upiConfirmed, setUpiConfirmed] = useState(false);
+  const [upiError, setUpiError] = useState('');
+  const [onlinePaymentRequired, setOnlinePaymentRequired] = useState(true);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!isWebsite) return;
+    getAppSettings()
+      .then(s => setOnlinePaymentRequired(s.onlinePaymentRequired))
+      .catch(() => {});
+  }, [isWebsite]);
   const [orderError, setOrderError] = useState<{
     step: string;
     message: string;
@@ -96,7 +110,7 @@ export default function CheckoutPage() {
 
     try {
       // ── Step: validate ──
-      if (!effectiveTable) {
+      if (!isWebsite && !effectiveTable) {
         throw new Error('Table number is missing. Please scan your table QR code.');
       }
 
@@ -113,9 +127,23 @@ export default function CheckoutPage() {
       }
       setPhoneError('');
 
-      const sessionTable = sessionStorage.getItem('gelafehaus-table');
-      if (!sessionTable) {
-        throw new Error('Session table number is missing (sessionStorage empty). Please re-scan your table QR code.');
+      if (isWebsite && !whatsappConsent) {
+        setConsentError('Please agree to receive WhatsApp order updates');
+        throw new Error('Please agree to receive WhatsApp order updates');
+      }
+      setConsentError('');
+
+      if (isWebsite && onlinePaymentRequired && !upiConfirmed) {
+        setUpiError('Please confirm your UPI payment before placing the order');
+        throw new Error('Please confirm your UPI payment before placing the order');
+      }
+      setUpiError('');
+
+      if (!isWebsite) {
+        const sessionTable = sessionStorage.getItem('gelafehaus-table');
+        if (!sessionTable) {
+          throw new Error('Session table number is missing (sessionStorage empty). Please re-scan your table QR code.');
+        }
       }
 
       setLoading(true);
@@ -133,7 +161,9 @@ export default function CheckoutPage() {
       const payload = {
         customerName: name.trim(),
         customerPhone: `+91${cleanPhone}`,
-        tableNumber: effectiveTable,
+        tableNumber: isWebsite ? '' : effectiveTable,
+        source: isWebsite ? ('website' as const) : ('qr' as const),
+        whatsappConsent: isWebsite ? whatsappConsent : false,
         turnstileToken,
         items: items.map(item => ({
           menuItemId: item.menuItemId,
@@ -156,7 +186,11 @@ export default function CheckoutPage() {
       step = 'session';
       clearCart();
       toast('Order placed successfully!', 'success');
-      navigate(`/confirmation?orderId=${order.id}&table=${effectiveTable}`);
+      navigate(
+        isWebsite
+          ? `/confirmation?orderId=${order.id}`
+          : `/confirmation?orderId=${order.id}&table=${effectiveTable}`
+      );
     } catch (err: unknown) {
       const errObj = err as {
         message?: string;
@@ -291,32 +325,103 @@ export default function CheckoutPage() {
               )}
             </div>
 
-            <div>
-              <label htmlFor="table-number-readonly" className="text-sm font-medium text-ink block mb-1.5">
-                Table Number
-              </label>
-              <input
-                id="table-number-readonly"
-                type="text"
-                readOnly
-                value={`Table ${effectiveTable}`}
-                className="h-11 px-3 text-sm bg-background text-muted border border-border rounded-[var(--radius-input)] w-full cursor-not-allowed font-medium"
-              />
-            </div>
+            {!isWebsite ? (
+              <div>
+                <label htmlFor="table-number-readonly" className="text-sm font-medium text-ink block mb-1.5">
+                  Table Number
+                </label>
+                <input
+                  id="table-number-readonly"
+                  type="text"
+                  readOnly
+                  value={`Table ${effectiveTable}`}
+                  className="h-11 px-3 text-sm bg-background text-muted border border-border rounded-[var(--radius-input)] w-full cursor-not-allowed font-medium"
+                />
+              </div>
+            ) : (
+              <div>
+                <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={whatsappConsent}
+                    onChange={e => {
+                      setWhatsappConsent(e.target.checked);
+                      if (consentError) setConsentError('');
+                    }}
+                    className="mt-0.5 h-4 w-4 rounded border-border text-primary focus:ring-primary"
+                  />
+                  <span className="text-sm text-ink">
+                    Send my order updates on WhatsApp
+                  </span>
+                </label>
+                {consentError && (
+                  <p className="text-xs text-danger mt-1" role="alert">
+                    {consentError}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
 
-          {/* Pay at Counter Notice */}
-          <div className="bg-surface rounded-[var(--radius-card)] p-4 border border-border flex items-start gap-3 shadow-[var(--shadow-sm)]">
-            <div className="h-8 w-8 rounded-full bg-primary/10 flex items-center justify-center shrink-0 mt-0.5">
-              <Info className="h-4 w-4 text-primary" />
+          {!isWebsite ? (
+            /* Pay at Counter Notice */
+            <div className="bg-surface rounded-[var(--radius-card)] p-4 border border-border flex items-start gap-3 shadow-[var(--shadow-sm)]">
+              <div className="h-8 w-8 rounded-full bg-primary/10 flex items-center justify-center shrink-0 mt-0.5">
+                <Info className="h-4 w-4 text-primary" />
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-ink">Pay at the Counter</h3>
+                <p className="text-xs text-muted mt-0.5">
+                  Place your order now. Payment will be collected in cash or card at the counter when you finish your meal.
+                </p>
+              </div>
             </div>
-            <div>
-              <h3 className="text-sm font-semibold text-ink">Pay at the Counter</h3>
-              <p className="text-xs text-muted mt-0.5">
-                Place your order now. Payment will be collected in cash or card at the counter when you finish your meal.
-              </p>
+          ) : (
+            <div className="space-y-4">
+              {/* Rapido Pickup Notice */}
+              <div className="bg-surface rounded-[var(--radius-card)] p-4 border border-border flex items-start gap-3 shadow-[var(--shadow-sm)]">
+                <div className="h-8 w-8 rounded-full bg-primary/10 flex items-center justify-center shrink-0 mt-0.5">
+                  <Info className="h-4 w-4 text-primary" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-semibold text-ink">Pickup / Rapido Delivery</h3>
+                  <p className="text-xs text-muted mt-0.5">
+                    Once ready, book a Rapido driver to collect your order.
+                  </p>
+                </div>
+              </div>
+
+              {/* UPI Up-front Payment */}
+              {onlinePaymentRequired && (
+                <div className="bg-surface rounded-[var(--radius-card)] p-5 border border-border shadow-[var(--shadow-sm)] space-y-3">
+                  <h3 className="text-sm font-heading font-semibold text-ink">Pay via UPI</h3>
+                  <p className="text-xs text-muted">
+                    Pay <span className="font-semibold text-ink">{formatPrice(total)}</span> to{' '}
+                    <span className="font-mono font-semibold text-ink">gelafehaus@upi</span> before placing your order. Our team will confirm payment before preparing.
+                  </p>
+                  <label className="flex items-center gap-2.5 pt-1 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={upiConfirmed}
+                      onChange={e => {
+                        setUpiConfirmed(e.target.checked);
+                        if (upiError) setUpiError('');
+                      }}
+                      className="h-4 w-4 rounded border-border text-primary focus:ring-primary"
+                    />
+                    <span className="text-sm font-medium text-ink">
+                      I have completed the UPI payment
+                    </span>
+                  </label>
+                  {upiError && (
+                    <p className="text-xs text-danger" role="alert">
+                      {upiError}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
-          </div>
+          )}
 
           {/* Order Summary */}
           <div className="bg-surface rounded-[var(--radius-card)] p-5 border border-border shadow-[var(--shadow-sm)]">

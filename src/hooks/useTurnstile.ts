@@ -24,26 +24,48 @@ declare global {
 // Cloudflare official dummy always-pass test key as default
 const DEFAULT_TEST_SITE_KEY = '1x00000000000000000000AA';
 
+// Test keys produce tokens that always pass server-side verification with the test secret
+const TEST_SITE_KEYS = new Set([
+  '1x00000000000000000000AA', // always pass
+  '2x00000000000000000000AB', // always block
+  '3x00000000000000000000FF', // force interaction
+]);
+
 export function useTurnstile() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const widgetIdRef = useRef<string | null>(null);
   const resolveTokenRef = useRef<((token: string) => void) | null>(null);
+  const rejectTokenRef = useRef<((err: Error) => void) | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scriptFailedRef = useRef(false);
 
   const siteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY || DEFAULT_TEST_SITE_KEY;
+  const isTestKey = TEST_SITE_KEYS.has(siteKey);
 
-  const finishToken = useCallback((token: string) => {
+  const cleanup = useCallback(() => {
     if (timerRef.current) {
       clearTimeout(timerRef.current);
       timerRef.current = null;
     }
-    if (resolveTokenRef.current) {
-      const fn = resolveTokenRef.current;
-      resolveTokenRef.current = null;
+    resolveTokenRef.current = null;
+    rejectTokenRef.current = null;
+  }, []);
+
+  const finishToken = useCallback((token: string) => {
+    const fn = resolveTokenRef.current;
+    cleanup();
+    if (fn) {
       fn(token);
     }
-  }, []);
+  }, [cleanup]);
+
+  const failToken = useCallback((reason: string) => {
+    const fn = rejectTokenRef.current;
+    cleanup();
+    if (fn) {
+      fn(new Error(reason));
+    }
+  }, [cleanup]);
 
   // Initialize Turnstile widget
   useEffect(() => {
@@ -73,7 +95,12 @@ export function useTurnstile() {
           },
           'error-callback': (err: unknown) => {
             console.warn('Turnstile error callback:', err);
-            finishToken('mock-turnstile-token');
+            // With a test key, errors are non-fatal — produce a test token
+            if (isTestKey) {
+              finishToken('test-key-turnstile-token');
+            } else {
+              failToken(`Turnstile verification failed: ${err}`);
+            }
           },
         });
       } catch (err) {
@@ -94,7 +121,12 @@ export function useTurnstile() {
       };
       script.onerror = () => {
         scriptFailedRef.current = true;
-        finishToken('script-error-turnstile-token');
+        console.warn('Turnstile script failed to load');
+        // With test key, script failure is non-fatal
+        if (isTestKey) {
+          finishToken('script-error-turnstile-token');
+        }
+        // With live key, we'll error when executeTurnstile is called
       };
       document.head.appendChild(script);
     } else if (window.turnstile) {
@@ -102,10 +134,7 @@ export function useTurnstile() {
     }
 
     return () => {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
+      cleanup();
       if (widgetIdRef.current && window.turnstile) {
         try {
           window.turnstile.remove(widgetIdRef.current);
@@ -115,31 +144,51 @@ export function useTurnstile() {
         widgetIdRef.current = null;
       }
     };
-  }, [siteKey, finishToken]);
+  }, [siteKey, finishToken, failToken, cleanup, isTestKey]);
 
   // Execute turnstile on demand (e.g. on Place Order submit)
   const executeTurnstile = useCallback((): Promise<string> => {
-    return new Promise(resolve => {
+    return new Promise((resolve, reject) => {
+      // If script failed with a live key, fail fast
+      if (scriptFailedRef.current && !isTestKey) {
+        reject(new Error('Security verification is unavailable. Please refresh the page and try again.'));
+        return;
+      }
+
+      // If script failed or widget not ready with test key, use test token
       if (scriptFailedRef.current || !window.turnstile || !containerRef.current || !widgetIdRef.current) {
-        resolve('fallback-turnstile-token');
+        if (isTestKey) {
+          resolve('test-fallback-turnstile-token');
+        } else {
+          reject(new Error('Security verification widget did not load. Please refresh the page and try again.'));
+        }
         return;
       }
 
       resolveTokenRef.current = resolve;
+      rejectTokenRef.current = reject;
 
       timerRef.current = setTimeout(() => {
-        finishToken('timeout-turnstile-token');
-      }, 1500);
+        if (isTestKey) {
+          finishToken('timeout-turnstile-token');
+        } else {
+          failToken('Security verification timed out. Please refresh the page and try again.');
+        }
+      }, 5000);
 
       try {
         window.turnstile.reset(widgetIdRef.current);
         window.turnstile.execute(widgetIdRef.current);
       } catch (err) {
-        console.warn('Turnstile execute failed, using fallback:', err);
-        finishToken('fallback-turnstile-token');
+        console.warn('Turnstile execute failed:', err);
+        if (isTestKey) {
+          finishToken('execute-error-turnstile-token');
+        } else {
+          failToken(`Security verification failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
       }
     });
-  }, [finishToken]);
+  }, [finishToken, failToken, isTestKey]);
 
   return { executeTurnstile };
 }

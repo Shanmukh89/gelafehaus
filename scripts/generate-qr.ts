@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import QRCode from 'qrcode';
+import { CAFE_CONFIG } from '../src/config/cafe';
 
 // ============================================================
 // Robust QR Code Stand Generator for Gelafehaus (Tables 01-15)
@@ -54,6 +55,8 @@ export function generateTableSvg(tableNumber: string, url: string): string {
     }
   }
 
+  const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1050" width="800" height="1050">
   <defs>
@@ -72,8 +75,8 @@ export function generateTableSvg(tableNumber: string, url: string): string {
   <rect x="30" y="30" width="740" height="990" rx="32" fill="#FFFFFF" stroke="#E7E2DA" stroke-width="3" />
 
   <!-- Brand Wordmark -->
-  <text x="400" y="105" class="title">Gelafehaus</text>
-  <text x="400" y="142" class="tagline">Gourmet Burgers &amp; Shakes</text>
+  <text x="400" y="105" class="title">${esc(CAFE_CONFIG.name)}</text>
+  <text x="400" y="142" class="tagline">${esc(CAFE_CONFIG.qrTagline)}</text>
 
   <!-- QR Code White Frame -->
   <rect x="80" y="160" width="640" height="640" rx="24" fill="#FFFFFF" stroke="#E7E2DA" stroke-width="2" />
@@ -111,7 +114,7 @@ export async function generateAllQrs() {
   const prodDomain =
     process.env.PRODUCTION_DOMAIN ||
     process.env.VITE_PRODUCTION_DOMAIN ||
-    'order.gelafehaus.com';
+    CAFE_CONFIG.defaultProdDomain;
 
   const wifiIp = getLocalWifiIp();
   const localDomain = `${wifiIp}:5173`;

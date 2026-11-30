@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import { getDayStats, getOrders, subscribeAdminRealtime, undoOrderPaid } from '../../lib/api';
-import type { DayStats, Order, OrderStatus } from '../../lib/types';
+import type { DayStats, Order, OrderSource, OrderStatus } from '../../lib/types';
 import { formatPrice, formatElapsed } from '../../lib/utils';
 import Badge from '../../components/ui/Badge';
 import Chip from '../../components/ui/Chip';
@@ -15,6 +15,7 @@ export default function TodayPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [sourceFilter, setSourceFilter] = useState<'all' | OrderSource>('all');
   const { toast } = useToast();
 
   async function handleUndoPaid(orderId: string) {
@@ -31,7 +32,7 @@ export default function TodayPage() {
 
   const fetchData = useCallback(async () => {
     try {
-      const [s, o] = await Promise.all([getDayStats(), getOrders()]);
+      const [s, o] = await Promise.all([getDayStats(sourceFilter), getOrders()]);
       setStats(s);
       setOrders(o);
       setError(null);
@@ -40,11 +41,11 @@ export default function TodayPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [sourceFilter]);
 
   useEffect(() => {
     let ignore = false;
-    Promise.all([getDayStats(), getOrders()])
+    Promise.all([getDayStats(sourceFilter), getOrders()])
       .then(([s, o]) => {
         if (!ignore) {
           setStats(s);
@@ -71,11 +72,13 @@ export default function TodayPage() {
       ignore = true;
       unsubscribe();
     };
-  }, [fetchData]);
+  }, [fetchData, sourceFilter]);
 
-  const filteredOrders = orders.filter(o =>
-    statusFilter === 'all' ? true : o.status === statusFilter
-  );
+  const filteredOrders = orders.filter(o => {
+    const matchesStatus = statusFilter === 'all' ? true : o.status === statusFilter;
+    const matchesSource = sourceFilter === 'all' ? true : (o.source || 'qr') === sourceFilter;
+    return matchesStatus && matchesSource;
+  });
 
   const statusBadgeVariants: Record<OrderStatus, 'warning' | 'primary' | 'success' | 'default' | 'danger'> = {
     received: 'warning',
@@ -104,6 +107,29 @@ export default function TodayPage() {
             <Calendar className="h-3.5 w-3.5" />
             <span>{todayDateString}</span>
           </p>
+        </div>
+
+        <div className="inline-flex rounded-[var(--radius-input)] border border-border bg-surface p-0.5 self-start" role="group" aria-label="Today source filter">
+          {(
+            [
+              { id: 'all', label: 'All' },
+              { id: 'qr', label: 'Table' },
+              { id: 'website', label: 'Website' },
+            ] as const
+          ).map(opt => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setSourceFilter(opt.id)}
+              className={`px-3 py-1 rounded-[calc(var(--radius-input)-2px)] text-xs font-semibold transition-colors cursor-pointer ${
+                sourceFilter === opt.id
+                  ? 'bg-primary text-white'
+                  : 'text-muted hover:text-ink'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
         </div>
       </div>
 

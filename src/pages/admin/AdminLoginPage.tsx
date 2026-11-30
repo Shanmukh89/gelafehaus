@@ -1,12 +1,13 @@
 import { useState, useId } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { signInAdmin } from '../../lib/auth';
+import { CAFE_CONFIG } from '../../config/cafe';
 import Button from '../../components/ui/Button';
 import Input from '../../components/ui/Input';
 import { Lock, ArrowRight } from 'lucide-react';
 
 export default function AdminLoginPage() {
-  const [email, setEmail] = useState('manager@gelafehaus.com');
+  const [email, setEmail] = useState<string>(CAFE_CONFIG.defaultAdminEmail);
   const [password, setPassword] = useState('gelafe123');
   const [emailError, setEmailError] = useState('');
   const [passwordError, setPasswordError] = useState('');
@@ -63,10 +64,10 @@ export default function AdminLoginPage() {
         {/* Brand Header */}
         <div className="text-center mb-8">
           <div className="h-12 w-12 rounded-[14px] bg-primary flex items-center justify-center font-heading font-black text-white text-2xl mx-auto mb-3 shadow-[var(--shadow-sm)]">
-            G
+            {CAFE_CONFIG.shortMark}
           </div>
-          <h1 className="text-2xl font-heading font-bold text-ink">Gelafehaus Admin</h1>
-          <p className="text-sm text-muted mt-1">Sign in to manage kitchen orders and menu</p>
+          <h1 className="text-2xl font-heading font-bold text-ink">{CAFE_CONFIG.name} Admin</h1>
+          <p className="text-sm text-muted mt-1">{CAFE_CONFIG.adminLoginSubtitle}</p>
         </div>
 
         {/* Card */}
@@ -90,7 +91,7 @@ export default function AdminLoginPage() {
                 if (emailError) setEmailError('');
               }}
               error={emailError}
-              placeholder="admin@gelafehaus.com"
+              placeholder={CAFE_CONFIG.adminEmailPlaceholder}
               required
             />
 

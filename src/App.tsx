@@ -18,6 +18,7 @@ const MenuManagerPage = lazy(() => import('./pages/admin/MenuManagerPage'));
 const OffersPage = lazy(() => import('./pages/admin/OffersPage'));
 const TodayPage = lazy(() => import('./pages/admin/TodayPage'));
 const InsightsPage = lazy(() => import('./pages/admin/InsightsPage'));
+const SettingsPage = lazy(() => import('./pages/admin/SettingsPage'));
 
 function PageFallback() {
   return (
@@ -61,6 +62,7 @@ export default function App() {
               <Route path="offers" element={<OffersPage />} />
               <Route path="today" element={<TodayPage />} />
               <Route path="insights" element={<InsightsPage />} />
+              <Route path="settings" element={<SettingsPage />} />
             </Route>
 
             {/* Fallback */}

@@ -10,7 +10,7 @@ import {
   Legend,
 } from 'recharts';
 import { getInsights, subscribeAdminRealtime } from '../../lib/api';
-import type { InsightsData, InsightsRange, InsightsSeriesPoint } from '../../lib/types';
+import type { InsightsData, InsightsRange, InsightsSeriesPoint, OrderSource } from '../../lib/types';
 import { formatPrice } from '../../lib/utils';
 import Chip from '../../components/ui/Chip';
 import Skeleton from '../../components/ui/Skeleton';
@@ -124,15 +124,16 @@ function InsightsTooltip({ active, payload, metric, mode }: CustomTooltipProps) 
 
 export default function InsightsPage() {
   const [range, setRange] = useState<InsightsRange>('day');
+  const [sourceFilter, setSourceFilter] = useState<'all' | OrderSource>('all');
   const [chartMode, setChartMode] = useState<'split' | 'total'>('split');
   const [metric, setMetric] = useState<'revenue' | 'orders'>('revenue');
   const [data, setData] = useState<InsightsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadInsights = useCallback(async (r: InsightsRange) => {
+  const loadInsights = useCallback(async (r: InsightsRange, src: 'all' | OrderSource) => {
     try {
-      const res = await getInsights(r);
+      const res = await getInsights(r, src);
       setData(res);
       setError(null);
     } catch (err) {
@@ -144,15 +145,15 @@ export default function InsightsPage() {
 
   useEffect(() => {
     setLoading(true);
-    void loadInsights(range);
-  }, [range, loadInsights]);
+    void loadInsights(range, sourceFilter);
+  }, [range, sourceFilter, loadInsights]);
 
   useEffect(() => {
     const unsubscribe = subscribeAdminRealtime(() => {
-      void loadInsights(range);
+      void loadInsights(range, sourceFilter);
     });
     return () => unsubscribe();
-  }, [range, loadInsights]);
+  }, [range, sourceFilter, loadInsights]);
 
   const hasCard = data ? data.methods.card.revenue > 0 || data.methods.card.orders > 0 : false;
   const isEmpty = data ? data.kpis.orders === 0 : false;
@@ -168,15 +169,40 @@ export default function InsightsPage() {
           </p>
         </div>
 
-        <div className="flex gap-2" role="tablist" aria-label="Insights range">
-          {RANGES.map(r => (
-            <Chip
-              key={r.id}
-              label={r.label}
-              active={range === r.id}
-              onClick={() => setRange(r.id)}
-            />
-          ))}
+        <div className="flex items-center gap-3 flex-wrap">
+          <div className="inline-flex rounded-[var(--radius-input)] border border-border bg-surface p-0.5" role="group" aria-label="Insights source filter">
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: 'qr', label: 'Table' },
+                { id: 'website', label: 'Website' },
+              ] as const
+            ).map(opt => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setSourceFilter(opt.id)}
+                className={`px-3 py-1 rounded-[calc(var(--radius-input)-2px)] text-xs font-semibold transition-colors cursor-pointer ${
+                  sourceFilter === opt.id
+                    ? 'bg-primary text-white'
+                    : 'text-muted hover:text-ink'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex gap-2" role="tablist" aria-label="Insights range">
+            {RANGES.map(r => (
+              <Chip
+                key={r.id}
+                label={r.label}
+                active={range === r.id}
+                onClick={() => setRange(r.id)}
+              />
+            ))}
+          </div>
         </div>
       </div>
 
@@ -186,7 +212,7 @@ export default function InsightsPage() {
           message={error}
           onRetry={() => {
             setLoading(true);
-            void loadInsights(range);
+            void loadInsights(range, sourceFilter);
           }}
         />
       )}
@@ -534,6 +560,25 @@ export default function InsightsPage() {
                   <p className="text-[11px] text-muted">
                     Matched by customer mobile number on paid orders.
                   </p>
+                  {data.sourceSplit && (
+                    <div className="pt-3 border-t border-border">
+                      <p className="text-xs font-heading font-bold text-ink mb-2">Table vs Website</p>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="rounded-[var(--radius-input)] bg-background p-2.5 border border-border">
+                          <p className="text-[11px] font-semibold text-muted uppercase">Table (QR)</p>
+                          <p className="text-sm font-bold text-ink mt-0.5 tabular-nums">
+                            {formatPrice(data.sourceSplit.qr.revenue)} · {data.sourceSplit.qr.orders}
+                          </p>
+                        </div>
+                        <div className="rounded-[var(--radius-input)] bg-background p-2.5 border border-border">
+                          <p className="text-[11px] font-semibold text-muted uppercase">Website</p>
+                          <p className="text-sm font-bold text-indigo-700 mt-0.5 tabular-nums">
+                            {formatPrice(data.sourceSplit.website.revenue)} · {data.sourceSplit.website.orders}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             </>

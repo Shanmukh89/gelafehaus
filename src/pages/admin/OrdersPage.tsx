@@ -6,11 +6,14 @@ import {
   markOrderPaid,
   undoOrderPaid,
   subscribeAdminRealtime,
+  getAppSettings,
+  resendOrderReadyNotification,
   type RealtimeStatus,
 } from '../../lib/api';
-import type { Order, OrderStatus, PaymentMethod } from '../../lib/types';
+import type { Order, OrderSource, OrderStatus, PaymentMethod } from '../../lib/types';
 import { formatPrice, formatElapsed, elapsedMinutes } from '../../lib/utils';
 import { soundAlert } from '../../lib/sound';
+import { CAFE_CONFIG } from '../../config/cafe';
 import Button from '../../components/ui/Button';
 import Badge from '../../components/ui/Badge';
 import Dialog from '../../components/ui/Dialog';
@@ -52,6 +55,14 @@ export default function OrdersPage() {
   const [newOrderIds, setNewOrderIds] = useState<Set<string>>(new Set());
   const [realtimeStatus, setRealtimeStatus] = useState<RealtimeStatus>('reconnecting');
   const [showUnpaidSection, setShowUnpaidSection] = useState(false);
+  const [sourceFilter, setSourceFilter] = useState<'all' | OrderSource>('all');
+  const [onlinePaymentRequired, setOnlinePaymentRequired] = useState(true);
+
+  useEffect(() => {
+    getAppSettings()
+      .then(s => setOnlinePaymentRequired(s.onlinePaymentRequired))
+      .catch(() => {});
+  }, []);
 
   const knownOrderIdsRef = useRef<Set<string>>(new Set());
   const initialLoadRef = useRef(true);
@@ -199,7 +210,7 @@ export default function OrdersPage() {
   useEffect(() => {
     const prevTitle = document.title;
     document.title =
-      receivedCount > 0 ? `(${receivedCount}) Live Orders · Gelafehaus` : 'Live Orders · Gelafehaus';
+      receivedCount > 0 ? `(${receivedCount}) Live Orders · ${CAFE_CONFIG.name}` : `Live Orders · ${CAFE_CONFIG.name}`;
     return () => {
       document.title = prevTitle;
     };
@@ -264,8 +275,33 @@ export default function OrdersPage() {
     }
   }
 
-  const getOrdersForStatus = (status: OrderStatus) => orders.filter(o => o.status === status);
-  const unpaidCompletedOrders = orders.filter(
+  async function handleResendWhatsApp(orderId: string) {
+    try {
+      const notif = await resendOrderReadyNotification(orderId);
+      if (notif) {
+        setOrders(prev =>
+          prev.map(o => (o.id === orderId ? { ...o, notification: notif } : o))
+        );
+        toast(
+          notif.status === 'sent'
+            ? 'WhatsApp notification sent'
+            : `WhatsApp failed: ${notif.error || 'Unknown error'}`,
+          notif.status === 'sent' ? 'success' : 'error'
+        );
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Failed to resend WhatsApp notification', 'error');
+    }
+  }
+
+  const sourceFilteredOrders =
+    sourceFilter === 'all'
+      ? orders
+      : orders.filter(o => (o.source || 'qr') === sourceFilter);
+
+  const getOrdersForStatus = (status: OrderStatus) =>
+    sourceFilteredOrders.filter(o => o.status === status);
+  const unpaidCompletedOrders = sourceFilteredOrders.filter(
     o => o.status === 'completed' && o.paymentStatus !== 'paid'
   );
 
@@ -279,6 +315,30 @@ export default function OrdersPage() {
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap">
+          {/* Source filter: All / Table / Website */}
+          <div className="inline-flex rounded-[var(--radius-input)] border border-border bg-surface p-0.5" role="group" aria-label="Order source filter">
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: 'qr', label: 'Table' },
+                { id: 'website', label: 'Website' },
+              ] as const
+            ).map(opt => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setSourceFilter(opt.id)}
+                className={`px-2.5 py-1 rounded-[calc(var(--radius-input)-2px)] text-xs font-semibold transition-colors cursor-pointer ${
+                  sourceFilter === opt.id
+                    ? 'bg-primary text-white'
+                    : 'text-muted hover:text-ink'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
           {/* Live / Reconnecting indicator */}
           <span
             data-testid="realtime-status"
@@ -396,6 +456,7 @@ export default function OrdersPage() {
                 column={COLUMNS.find(c => c.key === activeTab)!}
                 orders={getOrdersForStatus(activeTab)}
                 newOrderIds={newOrderIds}
+                onlinePaymentRequired={onlinePaymentRequired}
                 onAdvance={handleAdvance}
                 onReject={order => {
                   setRejectingOrder(order);
@@ -404,6 +465,7 @@ export default function OrdersPage() {
                 }}
                 onMarkPaid={handleMarkPaid}
                 onUndoPaid={handleUndoPaid}
+                onResendWhatsApp={handleResendWhatsApp}
               />
             )}
           </div>
@@ -426,6 +488,7 @@ export default function OrdersPage() {
                 column={col}
                 orders={getOrdersForStatus(col.key)}
                 newOrderIds={newOrderIds}
+                onlinePaymentRequired={onlinePaymentRequired}
                 onAdvance={handleAdvance}
                 onReject={order => {
                   setRejectingOrder(order);
@@ -434,6 +497,7 @@ export default function OrdersPage() {
                 }}
                 onMarkPaid={handleMarkPaid}
                 onUndoPaid={handleUndoPaid}
+                onResendWhatsApp={handleResendWhatsApp}
               />
             ))}
           </div>
@@ -583,20 +647,24 @@ interface OrderColumnProps {
   column: { key: OrderStatus; label: string; badgeVariant: 'warning' | 'primary' | 'success' | 'default' };
   orders: Order[];
   newOrderIds: Set<string>;
+  onlinePaymentRequired: boolean;
   onAdvance: (order: Order) => void;
   onReject: (order: Order) => void;
   onMarkPaid: (orderId: string, method: PaymentMethod) => void;
   onUndoPaid: (orderId: string) => void;
+  onResendWhatsApp: (orderId: string) => void;
 }
 
 function OrderColumn({
   column,
   orders,
   newOrderIds,
+  onlinePaymentRequired,
   onAdvance,
   onReject,
   onMarkPaid,
   onUndoPaid,
+  onResendWhatsApp,
 }: OrderColumnProps) {
   return (
     <div className="bg-background/50 rounded-[var(--radius-card)] p-3 border border-border flex flex-col min-h-[500px]">
@@ -621,10 +689,12 @@ function OrderColumn({
               key={order.id}
               order={order}
               isNew={newOrderIds.has(order.id)}
+              onlinePaymentRequired={onlinePaymentRequired}
               onAdvance={() => onAdvance(order)}
               onReject={() => onReject(order)}
               onMarkPaid={method => onMarkPaid(order.id, method)}
               onUndoPaid={() => onUndoPaid(order.id)}
+              onResendWhatsApp={() => onResendWhatsApp(order.id)}
             />
           ))}
         </div>
@@ -638,17 +708,21 @@ function OrderColumn({
 function OrderCard({
   order,
   isNew,
+  onlinePaymentRequired,
   onAdvance,
   onReject,
   onMarkPaid,
   onUndoPaid,
+  onResendWhatsApp,
 }: {
   order: Order;
   isNew: boolean;
+  onlinePaymentRequired: boolean;
   onAdvance: () => void;
   onReject: () => void;
   onMarkPaid: (method: PaymentMethod) => void;
   onUndoPaid: () => void;
+  onResendWhatsApp: () => void;
 }) {
   const [payMethod, setPayMethod] = useState<PaymentMethod>('cash');
   const mins = elapsedMinutes(order.createdAt);
@@ -686,9 +760,15 @@ function OrderCard({
           <span className="font-heading font-bold text-base text-ink block">
             #{order.orderNumber}
           </span>
-          <span className="text-xs font-semibold text-primary block">
-            Table {order.tableNumber}
-          </span>
+          {order.source === 'website' ? (
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-100 text-indigo-800 border border-indigo-200 mt-0.5">
+              Website
+            </span>
+          ) : (
+            <span className="text-xs font-semibold text-primary block">
+              Table {order.tableNumber}
+            </span>
+          )}
         </div>
 
         <div className="text-right">
@@ -734,7 +814,55 @@ function OrderCard({
         </span>
       </div>
 
+      {/* WhatsApp Notification Status (Website orders) */}
+      {order.source === 'website' && (
+        <div className="mb-2.5 px-2.5 py-1.5 rounded-[var(--radius-input)] bg-background border border-border flex items-center justify-between gap-2 text-[11px]">
+          <span className="text-muted truncate">
+            WhatsApp:{' '}
+            {!order.whatsappConsent ? (
+              <strong className="text-muted">No consent</strong>
+            ) : order.notification?.status === 'sent' ? (
+              <strong className="text-success">Sent</strong>
+            ) : order.notification?.status === 'failed' ? (
+              <strong className="text-danger">
+                Failed{order.notification.error ? ` — ${order.notification.error}` : ''}
+              </strong>
+            ) : (
+              <strong className="text-ink">
+                {order.status === 'ready' || order.status === 'completed' ? 'Pending' : 'On ready'}
+              </strong>
+            )}
+          </span>
+          {order.whatsappConsent &&
+            (order.status === 'ready' || order.status === 'completed') && (
+              <button
+                type="button"
+                onClick={onResendWhatsApp}
+                className="text-[11px] font-semibold text-primary hover:underline shrink-0 cursor-pointer"
+              >
+                Resend
+              </button>
+            )}
+        </div>
+      )}
+
       {/* Actions */}
+      {order.status === 'received' &&
+        order.source === 'website' &&
+        onlinePaymentRequired &&
+        !isPaid && (
+          <div className="mb-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              className="w-full"
+              onClick={() => onMarkPaid('upi')}
+            >
+              Confirm UPI Paid
+            </Button>
+          </div>
+        )}
+
       {order.status === 'received' && (
         <div className="grid grid-cols-2 gap-2 pt-1">
           <Button
@@ -749,6 +877,7 @@ function OrderCard({
             size="sm"
             variant="primary"
             onClick={onAdvance}
+            disabled={order.source === 'website' && onlinePaymentRequired && !isPaid}
             icon={<CheckCircle2 className="h-3.5 w-3.5" />}
           >
             Accept
