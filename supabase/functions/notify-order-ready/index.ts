@@ -132,6 +132,7 @@ serve(async (req) => {
     const waToken = Deno.env.get('WHATSAPP_ACCESS_TOKEN') || '';
     const phoneNumberId = Deno.env.get('WHATSAPP_PHONE_NUMBER_ID') || '';
     const templateName = Deno.env.get('WHATSAPP_TEMPLATE_NAME') || 'order_ready_pickup';
+    const templateLang = Deno.env.get('WHATSAPP_TEMPLATE_LANGUAGE') || 'en';
 
     let providerMessageId: string | null = null;
     let sendError: string | null = null;
@@ -148,7 +149,7 @@ serve(async (req) => {
             type: 'template',
             template: {
               name: templateName,
-              language: { code: 'en' },
+              language: { code: templateLang },
               components: [
                 {
                   type: 'body',

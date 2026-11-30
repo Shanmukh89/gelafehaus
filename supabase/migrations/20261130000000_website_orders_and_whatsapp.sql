@@ -130,6 +130,7 @@ declare
   v_offer_rec record;
 
   v_opt_json jsonb;
+  v_opt_id_json jsonb;
   v_opt_id uuid;
   v_opt_ids uuid[];
   v_opt_rec record;
