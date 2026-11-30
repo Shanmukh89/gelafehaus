@@ -177,7 +177,8 @@ serve(async (req) => {
 
           const resJson = await res.json();
           if (!res.ok) {
-            sendError = resJson?.error?.message || `Meta API HTTP ${res.status}`;
+            const metaMsg = resJson?.error?.message || `Meta API HTTP ${res.status}`;
+            sendError = `${metaMsg} [template=${templateName}, lang=${templateLang}]`;
           } else {
             providerMessageId = resJson?.messages?.[0]?.id || null;
           }
