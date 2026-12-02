@@ -25,3 +25,8 @@ dist-ssr
 
 # Supabase temp
 supabase/.temp/
+
+# Demo recording secrets & outputs
+.env.demo
+demo/out/
+demo/audio/

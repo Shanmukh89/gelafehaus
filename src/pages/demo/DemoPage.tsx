@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { RotateCcw } from 'lucide-react';
+import { supabase } from '../../lib/supabase';
+import PhoneNotificationOverlay from '../../demo/PhoneNotificationOverlay';
 
 const IPAD_WIDTH = 1024;
 const IPAD_HEIGHT = 768;
@@ -177,6 +179,11 @@ export default function DemoPage() {
   const [tableIdx, setTableIdx] = useState(0);
   const [cleanMode, setCleanMode] = useState(false);
   const [scale, setScale] = useState(1);
+  const [latestWebsiteOrder, setLatestWebsiteOrder] = useState<{
+    id: string;
+    customerName: string;
+    orderNumber: number;
+  } | null>(null);
   const phoneIframeRef = useRef<HTMLIFrameElement>(null);
   const adminIframeRef = useRef<HTMLIFrameElement>(null);
 
@@ -222,6 +229,36 @@ export default function DemoPage() {
       // ignore
     }
     setTableIdx(prev => (prev + 1) % TABLE_SEQUENCE.length);
+  }, []);
+
+  // Track latest website order via Realtime so PhoneNotificationOverlay can listen to its notifications row
+  useEffect(() => {
+    const channel = supabase
+      .channel('demo_latest_website_order')
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'orders' },
+        payload => {
+          const row = payload.new as {
+            id?: string;
+            source?: string;
+            customer_name?: string;
+            order_number?: number;
+          };
+          if (row?.id && row.source === 'website' && row.customer_name && row.order_number) {
+            setLatestWebsiteOrder({
+              id: row.id,
+              customerName: row.customer_name,
+              orderNumber: row.order_number,
+            });
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, []);
 
   // Keyboard shortcuts: H toggles clean recording mode, R resets demo
@@ -410,6 +447,12 @@ export default function DemoPage() {
                 onLoad={() => injectPhoneTouchBridge(phoneIframeRef.current)}
                 className="border-0 block"
                 style={{ width: `${IPHONE_WIDTH}px`, height: `${IPHONE_HEIGHT}px` }}
+              />
+
+              <PhoneNotificationOverlay
+                activeOrderId={latestWebsiteOrder?.id ?? null}
+                customerName={latestWebsiteOrder?.customerName ?? ''}
+                orderNumber={latestWebsiteOrder?.orderNumber ?? null}
               />
 
               {/* Home indicator bar */}

@@ -110,11 +110,11 @@ serve(async (req) => {
         .insert({ order_id: orderId, type: 'order_ready', channel: 'whatsapp', status: 'pending' });
     }
 
-    // Fetch restaurant address & maps link from app_settings
+    // Fetch restaurant address, maps link & whatsapp_provider from app_settings
     const { data: settingsRows } = await supabaseAdmin
       .from('app_settings')
       .select('key, value')
-      .in('key', ['restaurant_address', 'restaurant_maps_link']);
+      .in('key', ['restaurant_address', 'restaurant_maps_link', 'whatsapp_provider']);
 
     const settingsMap = new Map<string, string>();
     for (const row of settingsRows || []) {
@@ -128,7 +128,11 @@ serve(async (req) => {
       'https://maps.google.com/?q=Gelafehaus+Indiranagar+Bengaluru';
     const locationParam = `${address} (${mapsLink})`;
 
-    const provider = (Deno.env.get('WHATSAPP_PROVIDER') || 'meta').toLowerCase();
+    const provider = (
+      settingsMap.get('whatsapp_provider') ||
+      Deno.env.get('WHATSAPP_PROVIDER') ||
+      'meta'
+    ).toLowerCase();
     const waToken = Deno.env.get('WHATSAPP_ACCESS_TOKEN') || '';
     const phoneNumberId = Deno.env.get('WHATSAPP_PHONE_NUMBER_ID') || '';
     const templateName = Deno.env.get('WHATSAPP_TEMPLATE_NAME') || 'order_ready_pickup';
@@ -137,7 +141,9 @@ serve(async (req) => {
     let providerMessageId: string | null = null;
     let sendError: string | null = null;
 
-    if (provider === 'meta') {
+    if (provider === 'mock') {
+      providerMessageId = `wamid.mock.${Date.now()}`;
+    } else if (provider === 'meta') {
       if (!waToken || !phoneNumberId) {
         sendError = 'WhatsApp provider secrets not configured';
       } else {
