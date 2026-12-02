@@ -19,6 +19,9 @@ const OffersPage = lazy(() => import('./pages/admin/OffersPage'));
 const TodayPage = lazy(() => import('./pages/admin/TodayPage'));
 const InsightsPage = lazy(() => import('./pages/admin/InsightsPage'));
 const SettingsPage = lazy(() => import('./pages/admin/SettingsPage'));
+const DemoPage = lazy(() => import('./pages/demo/DemoPage'));
+
+const IS_DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
 
 function PageFallback() {
   return (
@@ -64,6 +67,23 @@ export default function App() {
               <Route path="insights" element={<InsightsPage />} />
               <Route path="settings" element={<SettingsPage />} />
             </Route>
+
+            {/* Demo recording stage (only enabled when VITE_DEMO_MODE=true) */}
+            <Route
+              path="/demo"
+              element={
+                IS_DEMO_MODE ? (
+                  <DemoPage />
+                ) : (
+                  <div className="min-h-screen bg-background flex items-center justify-center p-6 text-center">
+                    <div>
+                      <h1 className="font-heading font-bold text-3xl text-ink">404</h1>
+                      <p className="text-sm text-muted mt-2">Page not found.</p>
+                    </div>
+                  </div>
+                )
+              }
+            />
 
             {/* Fallback */}
             <Route path="*" element={<Navigate to="/" replace />} />
