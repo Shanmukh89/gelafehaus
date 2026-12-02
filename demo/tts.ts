@@ -21,7 +21,10 @@ export interface GeneratedClip {
 }
 
 const AUDIO_DIR = path.resolve(process.cwd(), 'demo/audio');
-const EDGE_VOICE = 'en-IN-NeerjaNeural';
+const EDGE_VOICES = ['en-IN-PrabhatNeural', 'en-US-AndrewNeural', 'en-US-GuyNeural'] as const;
+const EDGE_RATE = '+4%';
+const EDGE_PITCH = '-2Hz';
+const SAPI_MALE_VOICE = 'Microsoft David Desktop';
 
 function escapeXml(s: string): string {
   return s
@@ -121,7 +124,8 @@ function generateSecMsGec(): string {
 async function synthesizeEdgeTts(
   plainText: string,
   markedText: string,
-  outMp3: string
+  outMp3: string,
+  voiceName: string = EDGE_VOICES[0]
 ): Promise<{ duration: number; words: WordTiming[] }> {
   const reqId = crypto.randomUUID().replace(/-/g, '');
   const timestamp = new Date().toISOString();
@@ -170,9 +174,10 @@ async function synthesizeEdgeTts(
         });
       ws.send(configMsg);
 
+      const lang = voiceName.startsWith('en-US') ? 'en-US' : 'en-IN';
       const ssml =
-        `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-IN'>` +
-        `<voice name='${EDGE_VOICE}'>${escapeXml(plainText)}</voice>` +
+        `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='${lang}'>` +
+        `<voice name='${voiceName}'><prosody rate='${EDGE_RATE}' pitch='${EDGE_PITCH}'>${escapeXml(plainText)}</prosody></voice>` +
         `</speak>`;
 
       const ssmlMsg =
@@ -249,6 +254,48 @@ async function synthesizeEdgeTts(
   return { duration, words };
 }
 
+function applyClipFades(filePath: string): number {
+  const rawDur = getClipDuration(filePath);
+  const fadeOutStart = Math.max(0, rawDur - 0.12).toFixed(3);
+  const tmpPath = filePath.replace(/\.mp3$/i, '.fade.mp3');
+  execFileSync(
+    'ffmpeg',
+    [
+      '-y',
+      '-i',
+      filePath,
+      '-af',
+      `afade=t=in:st=0:d=0.12,afade=t=out:st=${fadeOutStart}:d=0.12`,
+      '-codec:a',
+      'libmp3lame',
+      '-b:a',
+      '128k',
+      tmpPath,
+    ],
+    { stdio: 'pipe' }
+  );
+  fs.renameSync(tmpPath, filePath);
+  return getClipDuration(filePath);
+}
+
+async function synthesizeEdgeTtsWithFallback(
+  plainText: string,
+  markedText: string,
+  outMp3: string
+): Promise<{ duration: number; words: WordTiming[]; voice: string }> {
+  let lastErr: unknown = null;
+  for (const voice of EDGE_VOICES) {
+    try {
+      const res = await synthesizeEdgeTts(plainText, markedText, outMp3, voice);
+      const duration = applyClipFades(outMp3);
+      return { duration, words: res.words, voice };
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr ?? new Error('All Edge TTS voices failed');
+}
+
 async function synthesizeWindowsSapi(
   plainText: string,
   markedText: string,
@@ -261,7 +308,7 @@ async function synthesizeWindowsSapi(
   const psScript = `
 Add-Type -AssemblyName System.Speech
 $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
-try { $synth.SelectVoice("Microsoft Zira Desktop") } catch {}
+try { $synth.SelectVoice("${SAPI_MALE_VOICE}") } catch {}
 $synth.Rate = 1
 $words = New-Object System.Collections.ArrayList
 $synth.add_SpeakProgress({
@@ -289,7 +336,7 @@ $words | ConvertTo-Json -Compress | Set-Content -Encoding UTF8 '${wordsJsonPath.
   fs.rmSync(wavPath, { force: true });
   fs.rmSync(psScriptPath, { force: true });
 
-  const duration = getClipDuration(outMp3);
+  const duration = applyClipFades(outMp3);
   let words: WordTiming[] = [];
   if (fs.existsSync(wordsJsonPath)) {
     try {
@@ -324,16 +371,16 @@ export async function generateAllNarrationClips(): Promise<GeneratedClip[]> {
   const requestedProvider = (process.env.TTS_PROVIDER || 'edge').toLowerCase();
   let activeProvider = requestedProvider;
   if (requestedProvider === 'gemini' && !process.env.GEMINI_API_KEY) {
-    console.warn('TTS_PROVIDER=gemini requested, but GEMINI_API_KEY is missing. Falling back to edge.');
+    console.warn(`TTS_PROVIDER=gemini requested (male voice Puck/Charon, "confident, warm, conversational"), but GEMINI_API_KEY is missing. Falling back to edge (${EDGE_VOICES[0]}).`);
     activeProvider = 'edge';
   } else if (requestedProvider === 'openai' && !process.env.OPENAI_API_KEY) {
-    console.warn('TTS_PROVIDER=openai requested, but OPENAI_API_KEY is missing. Falling back to edge.');
+    console.warn(`TTS_PROVIDER=openai requested (male voice ash/onyx, "confident, friendly, conversational pace"), but OPENAI_API_KEY is missing. Falling back to edge (${EDGE_VOICES[0]}).`);
     activeProvider = 'edge';
   } else if (requestedProvider === 'elevenlabs' && !process.env.ELEVENLABS_API_KEY) {
-    console.warn('TTS_PROVIDER=elevenlabs requested, but ELEVENLABS_API_KEY is missing. Falling back to edge.');
+    console.warn(`TTS_PROVIDER=elevenlabs requested, but ELEVENLABS_API_KEY is missing. Falling back to edge (${EDGE_VOICES[0]}).`);
     activeProvider = 'edge';
   } else if (requestedProvider !== 'edge') {
-    console.warn(`TTS_PROVIDER=${requestedProvider} falling back to edge (${EDGE_VOICE}) for WordBoundary sync.`);
+    console.warn(`TTS_PROVIDER=${requestedProvider} falling back to edge (${EDGE_VOICES[0]}) for WordBoundary sync.`);
     activeProvider = 'edge';
   }
 
@@ -342,7 +389,7 @@ export async function generateAllNarrationClips(): Promise<GeneratedClip[]> {
   for (const line of NARRATION_LINES) {
     const hash = crypto
       .createHash('sha256')
-      .update(`${activeProvider}:${EDGE_VOICE}:${line.markedText}`)
+      .update(`${activeProvider}:${EDGE_VOICES.join(',')}:${EDGE_RATE}:${EDGE_PITCH}:${SAPI_MALE_VOICE}:fade120:${line.markedText}`)
       .digest('hex')
       .slice(0, 12);
 
@@ -367,11 +414,11 @@ export async function generateAllNarrationClips(): Promise<GeneratedClip[]> {
     let duration: number;
     let words: WordTiming[];
     try {
-      const res = await synthesizeEdgeTts(line.plainText, line.markedText, mp3Path);
+      const res = await synthesizeEdgeTtsWithFallback(line.plainText, line.markedText, mp3Path);
       duration = res.duration;
       words = res.words;
     } catch {
-      console.warn(`[tts] Edge TTS unavailable for ${line.id}; falling back to Windows SAPI.`);
+      console.warn(`[tts] Edge TTS unavailable for ${line.id}; falling back to Windows SAPI (${SAPI_MALE_VOICE}).`);
       const res = await synthesizeWindowsSapi(line.plainText, line.markedText, mp3Path);
       duration = res.duration;
       words = res.words;

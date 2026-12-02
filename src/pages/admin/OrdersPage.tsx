@@ -231,8 +231,9 @@ export default function OrdersPage() {
       const updated = await updateOrderStatus(order.id, target);
       setOrders(prev => prev.map(o => (o.id === updated.id ? updated : o)));
       toast(`Order #${order.orderNumber} marked as ${target}`, 'success');
-    } catch {
-      toast('Failed to update status', 'error');
+    } catch (err) {
+      const msg = err instanceof Error && err.message ? err.message : 'Failed to update status';
+      toast(msg, 'error');
     }
   }
 
@@ -250,8 +251,9 @@ export default function OrdersPage() {
       setRejectingOrder(null);
       setRejectReason('');
       setRejectError('');
-    } catch {
-      toast('Failed to reject order', 'error');
+    } catch (err) {
+      const msg = err instanceof Error && err.message ? err.message : 'Failed to reject order';
+      toast(msg, 'error');
     }
   }
 
@@ -598,17 +600,31 @@ function UnpaidOrderRow({
 
   return (
     <div className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-      <div className="space-y-0.5">
-        <div className="flex items-center gap-2">
-          <span className="font-heading font-bold text-sm text-ink">
-            #{order.orderNumber} · {order.customerName}
+      <div className="space-y-1 min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <span className="font-heading font-bold text-sm text-ink shrink-0">
+            #{order.orderNumber}
           </span>
-          <span className="text-xs text-primary font-semibold">Table {order.tableNumber}</span>
+          <span
+            className="font-heading font-bold text-sm text-ink truncate"
+            title={order.customerName}
+          >
+            {order.customerName}
+          </span>
+          {order.source === 'website' || !order.tableNumber ? (
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-100 text-indigo-800 border border-indigo-200 shrink-0">
+              Website
+            </span>
+          ) : (
+            <span className="text-xs text-primary font-semibold shrink-0">
+              Table {order.tableNumber}
+            </span>
+          )}
         </div>
-        <div className="flex items-center gap-3 text-xs text-muted">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
           {order.customerPhone && (
-            <span className="inline-flex items-center gap-1 font-medium text-ink tabular-nums">
-              <Phone className="h-3 w-3 text-muted" />
+            <span className="inline-flex items-center gap-1 font-medium text-ink tabular-nums whitespace-nowrap">
+              <Phone className="h-3 w-3 text-muted shrink-0" />
               {order.customerPhone}
             </span>
           )}
@@ -755,34 +771,43 @@ function OrderCard({
       style={isNew ? { animation: 'highlight-pulse 1.5s ease-in-out infinite' } : {}}
     >
       {/* Top Meta */}
-      <div className="flex items-start justify-between gap-2 mb-2">
-        <div>
-          <span className="font-heading font-bold text-base text-ink block">
-            #{order.orderNumber}
+      <div className="flex items-start justify-between gap-2 mb-2 min-w-0">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <span className="font-heading font-bold text-base text-ink shrink-0">
+              #{order.orderNumber}
+            </span>
+            {order.source === 'website' || !order.tableNumber ? (
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-100 text-indigo-800 border border-indigo-200 shrink-0">
+                Website
+              </span>
+            ) : (
+              <span className="text-xs font-semibold text-primary shrink-0">
+                Table {order.tableNumber}
+              </span>
+            )}
+          </div>
+          <span
+            className="text-xs font-medium text-ink block mt-1 truncate"
+            title={order.customerName}
+          >
+            {order.customerName}
           </span>
-          {order.source === 'website' ? (
-            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-100 text-indigo-800 border border-indigo-200 mt-0.5">
-              Website
-            </span>
-          ) : (
-            <span className="text-xs font-semibold text-primary block">
-              Table {order.tableNumber}
-            </span>
+          {order.customerPhone && (
+            <div className="mt-0.5">
+              <span className="inline-flex items-center gap-1 text-[11px] text-muted tabular-nums whitespace-nowrap">
+                <Phone className="h-2.5 w-2.5 shrink-0" />
+                {order.customerPhone}
+              </span>
+            </div>
           )}
         </div>
 
-        <div className="text-right">
-          <div className={`flex items-center justify-end gap-1 text-xs ${timeColorClass}`}>
-            <Clock className="h-3 w-3" />
+        <div className="text-right shrink-0">
+          <div className={`flex items-center justify-end gap-1 text-xs whitespace-nowrap ${timeColorClass}`}>
+            <Clock className="h-3 w-3 shrink-0" />
             <span>{formatElapsed(order.createdAt)}</span>
           </div>
-          <span className="text-xs font-medium text-ink block mt-0.5">{order.customerName}</span>
-          {order.customerPhone && (
-            <span className="inline-flex items-center gap-1 text-[11px] text-muted mt-0.5 tabular-nums">
-              <Phone className="h-2.5 w-2.5" />
-              {order.customerPhone}
-            </span>
-          )}
         </div>
       </div>
 

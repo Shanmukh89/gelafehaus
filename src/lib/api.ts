@@ -1126,7 +1126,12 @@ export async function getOrder(orderId: string): Promise<Order | null> {
         id: orderId,
         orderNumber: row.order_number,
         customerName: row.customer_name,
-        tableNumber: 'Table',
+        tableNumber: row.table_number || '',
+        source: (row.source as OrderSource) || (row.table_number ? 'qr' : 'website'),
+        whatsappConsent: Boolean(row.whatsapp_consent),
+        paymentStatus: (row.payment_status as PaymentStatus) || 'unpaid',
+        paymentMethod: (row.payment_method as PaymentMethod) || undefined,
+        rejectionReason: row.reject_reason || undefined,
         status: row.status as OrderStatus,
         total: row.total_paise,
         items: items.map((i: any) => ({
@@ -1375,9 +1380,38 @@ export async function updateOrderStatus(
     });
 
     if (error) {
+      console.error('update_order_status RPC failed:', {
+        code: error.code,
+        message: error.message,
+        details: error.details,
+        hint: error.hint,
+      });
       let message = error.message || 'Failed to update order status';
       message = message.replace(/^[A-Z0-9_]+:\s*/, '');
       throw new Error(message);
+    }
+
+    const updated = await getOrderWithItems(orderId);
+    if (updated) {
+      // Trigger WhatsApp notification edge function if consented website order moved to ready.
+      // Notification failures must never block the status change.
+      if (
+        status === 'ready' &&
+        updated.source === 'website' &&
+        updated.whatsappConsent &&
+        (!updated.notification || updated.notification.status === 'pending')
+      ) {
+        try {
+          await supabase.functions.invoke('notify-order-ready', {
+            body: { order_id: orderId },
+          });
+          const refreshed = await getOrderWithItems(orderId);
+          if (refreshed) return refreshed;
+        } catch (notifyErr) {
+          console.warn('notify-order-ready invoke failed (non-blocking):', notifyErr);
+        }
+      }
+      return updated;
     }
   } catch (err: unknown) {
     if (!ALLOW_DEV_FALLBACK || !isNetworkOrUnreachableError(err)) {

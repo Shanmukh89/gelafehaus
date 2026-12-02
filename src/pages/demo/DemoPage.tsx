@@ -3,10 +3,10 @@ import { RotateCcw } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import PhoneNotificationOverlay from '../../demo/PhoneNotificationOverlay';
 
-const IPAD_WIDTH = 1024;
-const IPAD_HEIGHT = 768;
-const IPHONE_WIDTH = 390;
-const IPHONE_HEIGHT = 844;
+const IPAD_WIDTH = 1180;
+const IPAD_HEIGHT = 820;
+const IPHONE_WIDTH = 393;
+const IPHONE_HEIGHT = 852;
 const DEVICE_GAP = 80;
 
 // Approximate outer frame dimensions (screen + bezels + labels)
@@ -26,6 +26,31 @@ function injectPhoneTouchBridge(iframe: HTMLIFrameElement | null) {
     const style = doc.createElement('style');
     style.id = 'demo-touch-bridge-style';
     style.textContent = `
+      :root {
+        --demo-safe-top: 47px;
+        --demo-safe-bottom: 34px;
+      }
+      html {
+        background-color: #FAF7F2 !important;
+      }
+      body {
+        padding-top: 47px !important;
+        padding-bottom: 34px !important;
+        min-height: 100dvh !important;
+        box-sizing: border-box !important;
+      }
+      .min-h-screen {
+        min-height: calc(100dvh - 81px) !important;
+      }
+      .fixed.bottom-0 {
+        bottom: 34px !important;
+      }
+      .fixed.bottom-4 {
+        bottom: calc(1rem + 34px) !important;
+      }
+      .fixed.bottom-6 {
+        bottom: calc(1.5rem + 34px) !important;
+      }
       html, body, * {
         cursor: none !important;
         -webkit-user-select: none !important;

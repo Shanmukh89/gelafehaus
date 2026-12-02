@@ -340,14 +340,20 @@ export default function TodayPage() {
               <div className="divide-y divide-border">
                 {filteredOrders.map(order => (
                   <div key={order.id} className="py-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-heading font-bold text-base text-ink">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-heading font-bold text-base text-ink shrink-0">
                           #{order.orderNumber}
                         </span>
-                        <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-background border border-border text-primary">
-                          Table {order.tableNumber}
-                        </span>
+                        {order.source === 'website' || !order.tableNumber ? (
+                          <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 border border-indigo-200 shrink-0">
+                            Website
+                          </span>
+                        ) : (
+                          <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-background border border-border text-primary shrink-0">
+                            Table {order.tableNumber}
+                          </span>
+                        )}
                         <Badge variant={statusBadgeVariants[order.status]}>
                           {order.status}
                         </Badge>

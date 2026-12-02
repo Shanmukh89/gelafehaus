@@ -68,7 +68,7 @@ export default function PhoneNotificationOverlay({
     <div
       style={{
         position: 'absolute',
-        top: '44px',
+        top: '50px',
         left: '14px',
         right: '14px',
         zIndex: 50,
